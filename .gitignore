@@ -1,0 +1,12 @@
+# Build artifacts
+dist/
+*.zip
+*.o
+*.bak
+*.tmp
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*~

@@ -1,0 +1,32 @@
+#!/system/bin/sh
+
+# Module Enable/Disable Handler (inotifyd handler)
+# Monitors module directory for disable/remove file changes
+
+events="$1"
+# monitor_dir="$2"
+monitor_file="$3"
+
+scripts_dir=$(dirname "$(realpath "$0")")
+. "$scripts_dir/common.sh"
+
+case "$monitor_file" in
+  disable|remove) ;;
+  *) exit 0 ;;
+esac
+
+case "$events" in
+  *n*|*d*|*m*|*y*) ;;
+  *) exit 0 ;;
+esac
+
+module_dir=$(get_module_dir)
+mkdir -p "$run_dir"
+
+if [ -f "$module_dir/disable" ] || [ -f "$module_dir/remove" ]; then
+  log_msg "Module" "Module disabled/removed ($monitor_file), stopping DHCPv6"
+  "$scripts_dir/stop.sh" >> "$log_file" 2>&1
+elif [ ! -f "$dhcpv6_data/manual" ]; then
+  log_msg "Module" "Module enabled, starting DHCPv6"
+  "$scripts_dir/start.sh" >> "$log_file" 2>&1
+fi

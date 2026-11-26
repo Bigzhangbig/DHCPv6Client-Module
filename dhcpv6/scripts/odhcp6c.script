@@ -1,0 +1,99 @@
+#!/system/bin/sh
+
+# odhcp6c state script for Android
+# Only manages stateful IA_NA addresses acquired by odhcp6c so Android's
+# NetworkStack/netd keeps full control over SLAAC, routes, and DNS.
+
+device="$1"
+state="$2"
+
+[ -n "$device" ] && [ -n "$state" ] || exit 0
+
+scripts_dir=$(dirname "$(realpath "$0")")
+. "$scripts_dir/common.sh"
+
+mkdir -p "$run_dir"
+addr_file="$run_dir/odhcp6c.${device}.addrs"
+
+format_lft() {
+  local val="$1"
+  case "$val" in
+    ""|4294967295) echo "forever" ;;
+    *) echo "$val" ;;
+  esac
+}
+
+clear_tracked_addrs() {
+  [ -f "$addr_file" ] || return 0
+  local old_addr
+  while IFS= read -r old_addr; do
+    [ -n "$old_addr" ] || continue
+    ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
+  done < "$addr_file"
+  rm -f "$addr_file"
+}
+
+apply_addresses() {
+  local tmp_file="${addr_file}.tmp.$$"
+  local new_list="" entry addr rest preferred valid old_addr keep
+
+  : > "$tmp_file"
+
+  for entry in $ADDRESSES; do
+    addr="${entry%%,*}"
+    [ -n "$addr" ] || continue
+    rest="${entry#*,}"
+    preferred="${rest%%,*}"
+    rest="${rest#*,}"
+    valid="${rest%%,*}"
+
+    preferred=$(format_lft "$preferred")
+    valid=$(format_lft "$valid")
+
+    if ! ip -6 addr replace "$addr" dev "$device" preferred_lft "$preferred" valid_lft "$valid" 2>/dev/null; then
+      ip -6 addr replace "$addr" dev "$device" 2>/dev/null || true
+    fi
+
+    echo "$addr" >> "$tmp_file"
+    new_list="${new_list} ${addr} "
+  done
+
+  if [ -f "$addr_file" ]; then
+    while IFS= read -r old_addr; do
+      [ -n "$old_addr" ] || continue
+      case "$new_list" in
+        *" ${old_addr} "*) keep=1 ;;
+        *) keep=0 ;;
+      esac
+      if [ "$keep" = "0" ]; then
+        ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
+      fi
+    done < "$addr_file"
+  fi
+
+  if [ -s "$tmp_file" ]; then
+    mv -f "$tmp_file" "$addr_file"
+  else
+    rm -f "$tmp_file" "$addr_file"
+  fi
+}
+
+case "$state" in
+  started)
+    clear_tracked_addrs
+    ;;
+  bound|updated|rebound)
+    apply_addresses
+    if [ -n "$ADDRESSES" ]; then
+      log_info "odhcp6c ($state) on $device: $ADDRESSES"
+    fi
+    ;;
+  unbound|stopped)
+    clear_tracked_addrs
+    log_info "odhcp6c ($state) on $device: cleared tracked addresses"
+    ;;
+  informed|ra-updated)
+    ;;
+esac
+
+exit 0
