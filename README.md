@@ -9,7 +9,7 @@ Android 原生系统支持 SLAAC（无状态自动配置）及较新版本引入
 
 ## 核心功能
 
-- **源码构建的高质量上游**：基于 `openwrt/odhcp6c` 交叉编译，支持有状态 `IA_NA` 地址获取、T1/T2 续约与生命周期管理（同时支持通过配置开启 `IA_PD` 请求），不修改 `/proc/sys` 或覆盖系统路由/DNS。
+- **源码构建的高质量上游**：基于 `openwrt/odhcp6c` 交叉编译，支持有状态 `IA_NA` 地址获取、T1/T2 续约与生命周期管理（同时支持通过配置开启 `IA_PD` 请求），不修改 `/proc/sys`、DNS 或系统已有的默认路由。
 - **Android 16/17 兼容**：当系统 `NetworkStack`（`Dhcp6AddrRegTracker` / `Dhcp6PacketDispatcher`）占用 UDP `546` 端口导致原生 `bind()` 返回 `EADDRINUSE` 时，`libdhcp6c_shim.so` 自动透明回退至 `AF_PACKET` + `SOCK_RAW` 收发，无需关闭系统组件。
 - **全自动事件驱动**：
   - **自动随连**：通过 `inotifyd` 监听 `/data/misc/net/rt_tables` 变化，WiFi 连接后自动启动 `odhcp6c`，并在仅 IPv4/VPN 变化时不误杀重启已有会话。
@@ -17,6 +17,29 @@ Android 原生系统支持 SLAAC（无状态自动配置）及较新版本引入
   - **模块开关热响应**：监听模块目录 `disable` / `remove` 事件，在管理器中启用或禁用模块时即时生效。
 - **持久化 DUID**：自动生成并保存 `dhcp6c-duid`（支持更新升级时保留），确保重连或重启后尽可能保持地址一致。
 - **支持 Action 按钮**：支持在 APatch / KernelSU / Magisk v28+ 管理器中直接点击“操作（Action）”重启并查看当前 IPv6 地址。
+
+## 此分支：只在指定 Wi-Fi 获取 IPv6
+
+刷入后默认**不会在任何 Wi-Fi 发起 DHCPv6**，已有安装升级后也一样。连上目标 Wi-Fi 后，在手机的 root shell 中创建本地名单（一行一个完整 SSID，区分大小写）：
+
+```sh
+umask 077
+printf '%s\n' '这里换成目标 Wi-Fi 名称' > /data/adb/dhcpv6/allowed-ssids
+sh /data/adb/dhcpv6/scripts/start.sh
+```
+
+也可以保存名单后点击模块管理器的 **Action**。名单不会上传。未连接、无法读取网络身份、不在名单或接口不是 wlan0 时均不启动。网络或 AP 变化时重新申请租约；除网络事件外，每 60 秒核对一次，休眠期间不会设置唤醒闹钟。
+
+**为什么有地址还需要路由？** DHCPv6 负责分配地址，路由器通告（RA）才提供默认网关。如果校园网的通告中断、系统默认路由过期，可以在同一次连接中继续使用已知网关。脚本只在指定 Wi-Fi 的 wlan0 路由表增加低优先级备用路由（metric 4096，proto ra），不改系统首选路由、DNS、VPN 或移动数据。续期要求已安装该租约地址、同一接入点、网关有可用邻居记录；看门狗停止后备用路由最多再留 180 秒。明确收到撤销、停止服务或切换网络时清理本模块的路由。没有观察到真实 RA 网关就不猜测；若启动时 RA 已过期，可重连目标 Wi-Fi 后再试。
+
+设置 `campus_route_fallback=0` 可只申请地址；删除名单并点 Action 即可停用。检查地址和路由（注意区分链路本地 fe80:: 与校园网分配的全局地址）：
+
+```sh
+ip -6 addr show dev wlan0 scope global
+ip -6 route show table wlan0
+```
+
+以上分支逻辑在 Linux 通过模拟 Android 网络事件的脚本入口测试（`python3 -B tests/test_campus.py`）。K50 真机重连、休眠后恢复和应用侧连通性需在目标校园 Wi-Fi 验证。
 
 ## 目录结构
 
@@ -61,7 +84,7 @@ Android 原生系统支持 SLAAC（无状态自动配置）及较新版本引入
 安装后运行数据目录位于 `/data/adb/dhcpv6/`（模块升级时会自动保留原有 `dhcpv6.config` 和 `dhcp6c-duid`）：
 
 - **脚本与客户端配置**：`/data/adb/dhcpv6/scripts/dhcpv6.config`（可配置 `wifi_interface`、`ia_na_mode`、`ia_pd_len`、`extra_args`、`debug_mode=1` 等）
-- **状态回调脚本**：`/data/adb/dhcpv6/scripts/odhcp6c.script`（仅增删 `odhcp6c` 获取的 IA_NA 地址，不触碰系统默认路由与 SLAAC）
+- **状态回调脚本**：`/data/adb/dhcpv6/scripts/odhcp6c.script`（维护本模块的租约地址和可选备用路由，不修改 SLAAC 地址）
 - **运行日志**：`/data/adb/dhcpv6/run/dhcpv6.log`
 - **手动控制模式**：创建 `/data/adb/dhcpv6/manual` 文件可禁止自动启动，改由手动脚本控制。
 

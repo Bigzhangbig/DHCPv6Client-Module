@@ -19,10 +19,7 @@ acquire_lock() {
     fi
     i=$((i + 1))
     if [ "$i" -ge 50 ]; then
-      # Force break stale lock after 5s
-      rm -rf "$LOCK_DIR"
-      mkdir "$LOCK_DIR" 2>/dev/null || return 1
-      break
+      return 1
     fi
     sleep 0.1
   done
@@ -63,12 +60,17 @@ read_duid_hex() {
 start_dhcp6c() {
   rotate_log
 
-  if ! is_wifi_connected; then
-    log_info "WiFi not connected, skipping DHCPv6"
+  local selected
+  selected=$(allowed_wifi_link)
+  stop_dhcp6c_proc
+  if [ -z "$selected" ] || ! is_wifi_connected; then
+    campus_locked clear_session
+    log_info "Outside selected Wi-Fi; DHCPv6 idle"
     return 0
   fi
-
-  stop_dhcp6c_proc
+  DHCP6_OWNER_SESSION=$(cat /proc/sys/kernel/random/uuid) || return 1
+  export DHCP6_OWNER_SESSION
+  campus_locked open_session "$selected" || return 1
 
   if [ ! -f "$odhcp6c_bin" ]; then
     log_error "odhcp6c binary not found at: $odhcp6c_bin"
@@ -135,7 +137,7 @@ start_dhcp6c() {
         log_info "odhcp6c started successfully (PID: $bg_pid)"
         return 0
       fi
-    else
+    elif ! kill -0 "$bg_pid" 2>/dev/null; then
       break
     fi
     sleep 0.2

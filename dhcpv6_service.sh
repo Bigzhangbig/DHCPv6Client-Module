@@ -34,6 +34,11 @@ stop_existing_watchers() {
   sleep 3
 
   mkdir -p "$run_dir"
+  boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+  if [ "$boot" != "$(cat "$run_dir/.last-boot" 2>/dev/null)" ]; then
+    rm -f "$run_dir/odhcp6c.wlan0.addrs" "$run_dir/.owned-gw" "$run_dir/.ra-gw" "$run_dir/.session-id" "$run_dir/.link-session"
+    printf '%s\n' "$boot" > "$run_dir/.last-boot"
+  fi
   stop_existing_watchers
 
   if [ -d "$module_dir" ]; then
@@ -50,4 +55,9 @@ stop_existing_watchers() {
   done
 
   inotifyd "$scripts_dir/wifi.inotify" "/data/misc/net:wcmn" >/dev/null 2>&1 &
+  watcher=$!
+  # An SSID/AP change need not rewrite rt_tables. Sleep is not a wakeup alarm.
+  while sleep 60 && kill -0 "$watcher" 2>/dev/null; do
+    "$scripts_dir/wifi.inotify" w /data/misc/net rt_tables
+  done
 ) >/dev/null 2>&1 &

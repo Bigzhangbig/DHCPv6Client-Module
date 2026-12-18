@@ -22,7 +22,7 @@ module_dir=$(get_module_dir)
 
 mkdir -p "$run_dir"
 
-if is_wifi_connected; then
+if is_wifi_connected && allowed_wifi_link >/dev/null; then
   running_pid=$(get_running_dhcp6c_pid)
   if [ -n "$running_pid" ] && [ -f "$run_dir/.wifi_state" ]; then
     prev_state=$(cat "$run_dir/.wifi_state" 2>/dev/null)
@@ -30,7 +30,8 @@ if is_wifi_connected; then
     # Only mac and link-local affect L2 DHCPv6 binding; avoid restart on IPv4/VPN updates
     prev_l2="${prev_state%%|*}|${prev_state##*|}"
     curr_l2="${curr_state%%|*}|${curr_state##*|}"
-    if [ "$prev_l2" = "$curr_l2" ]; then
+    if [ "$prev_l2" = "$curr_l2" ] && same_session; then
+      campus_locked maintain_fallback
       exit 0
     fi
   fi
@@ -38,7 +39,7 @@ if is_wifi_connected; then
   log_msg "WiFi" "WiFi connected/changed, starting DHCPv6"
   "$scripts_dir/start.sh" >> "$log_file" 2>&1
 else
-  if get_running_dhcp6c_pid >/dev/null; then
+  if [ -f "$run_dir/.link-session" ] || get_running_dhcp6c_pid >/dev/null; then
     log_msg "WiFi" "WiFi disconnected, stopping DHCPv6"
     "$scripts_dir/stop.sh" >> "$log_file" 2>&1
   fi

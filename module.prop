@@ -1,6 +1,6 @@
 id=dhcpv6
 name=DHCPv6 Client
-version=v0.1.0
-versionCode=20261126
+version=v0.1.1-campus.1
+versionCode=20261218
 author=rainac1
-description=Obtain stateful IPv6 addresses via DHCPv6 on WiFi (supports Magisk / KernelSU / APatch, Android 16/17 NetworkStack compatible)
+description=Obtain stateful IPv6 addresses via DHCPv6 on selected WiFi (supports Magisk / KernelSU / APatch, Android 16/17 NetworkStack compatible)

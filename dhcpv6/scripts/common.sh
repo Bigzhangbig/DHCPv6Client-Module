@@ -16,6 +16,8 @@ ia_na_mode="${ia_na_mode:-force}"
 extra_args="${extra_args:--f}"
 max_log_size="${max_log_size:-1048576}"
 
+. "$scripts_dir/campus.sh"
+
 get_module_dir() {
   if [ -n "$(magisk -v 2>/dev/null | grep lite)" ]; then
     echo "/data/adb/lite_modules/dhcpv6"
@@ -88,21 +90,15 @@ is_dhcp6c_pid() {
   local pid="$1"
   [ -n "$pid" ] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
-  local comm
-  comm=$(cat "/proc/$pid/comm" 2>/dev/null)
-  [ "$comm" = "odhcp6c" ] || [ "$comm" = "dhcp6c" ]
+  # Do not stop a foreign DHCP client (e.g. a separate chroot client).
+  [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$odhcp6c_bin" ] || return 1
+  [ "$(tr '\000' '\n' < "/proc/$pid/cmdline" 2>/dev/null | tail -n 1)" = "$wifi_interface" ]
 }
 
 find_dhcp6c_pids() {
-  local pid cmdline
-  for pid in $(pidof odhcp6c dhcp6c 2>/dev/null); do
-    [ -r "/proc/$pid/cmdline" ] || continue
-    cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
-    case "$cmdline" in
-      *"$odhcp6c_bin"*|*"$wifi_interface"*|*dhcp6c*)
-        echo "$pid"
-        ;;
-    esac
+  local pid
+  for pid in $(pidof odhcp6c 2>/dev/null); do
+    is_dhcp6c_pid "$pid" && echo "$pid"
   done
 }
 

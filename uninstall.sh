@@ -19,11 +19,11 @@ elif [ -f "$dhcpv6_data/run/dhcp6c.pid" ]; then
 fi
 
 # Stop any remaining odhcp6c, dhcp6c or dhcpv6 inotifyd processes
-for pid in $(pidof odhcp6c dhcp6c inotifyd 2>/dev/null); do
+for pid in $(pidof inotifyd 2>/dev/null); do
   [ -r "/proc/$pid/cmdline" ] || continue
   cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
   case "$cmdline" in
-    *"$dhcpv6_data"*|*dhcpv6*)
+    *"$dhcpv6_data/scripts/"*)
       kill "$pid" 2>/dev/null
       ;;
   esac

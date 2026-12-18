@@ -38,6 +38,12 @@ if ! has_dhcpv6_watcher; then
   done
 fi
 
+if ! allowed_wifi_link >/dev/null; then
+  sh "$scripts_dir/stop.sh"
+  echo "Idle: Wi-Fi not on the local allow-list or connection identity unavailable."
+  exit 0
+fi
+
 if ! is_wifi_connected; then
   echo "WiFi ($wifi_interface) is not connected."
   exit 0
@@ -52,7 +58,8 @@ if sh "$scripts_dir/start.sh"; then
     i=$((i + 1))
   done
   pid=$(get_running_dhcp6c_pid)
-  echo "Status: RUNNING (PID: ${pid:-unknown})"
+  [ -n "$pid" ] || { echo "Status: IDLE (no client)"; exit 0; }
+  echo "Status: RUNNING (PID: $pid)"
   echo "Global IPv6 addresses on $wifi_interface:"
   ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null || true
 else

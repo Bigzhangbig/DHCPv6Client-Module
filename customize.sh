@@ -95,6 +95,8 @@ set_perm "$dhcpv6_data/scripts/start.sh" 0 0 0755
 set_perm "$dhcpv6_data/scripts/stop.sh" 0 0 0755
 set_perm "$dhcpv6_data/scripts/module.inotify" 0 0 0755
 set_perm "$dhcpv6_data/scripts/wifi.inotify" 0 0 0755
+set_perm "$dhcpv6_data/run" 0 0 0700
+[ ! -f "$dhcpv6_data/allowed-ssids" ] || set_perm "$dhcpv6_data/allowed-ssids" 0 0 0600
 set_perm "$service_dir/dhcpv6_service.sh" 0 0 0755
 
 ui_print "- DHCPv6 module installed successfully"

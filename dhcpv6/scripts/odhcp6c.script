@@ -12,6 +12,7 @@ state="$2"
 scripts_dir=$(dirname "$(realpath "$0")")
 . "$scripts_dir/common.sh"
 
+[ "$device" = wlan0 ] && [ "$device" = "$wifi_interface" ] || exit 0
 mkdir -p "$run_dir"
 addr_file="$run_dir/odhcp6c.${device}.addrs"
 
@@ -21,16 +22,6 @@ format_lft() {
     ""|4294967295) echo "forever" ;;
     *) echo "$val" ;;
   esac
-}
-
-clear_tracked_addrs() {
-  [ -f "$addr_file" ] || return 0
-  local old_addr
-  while IFS= read -r old_addr; do
-    [ -n "$old_addr" ] || continue
-    ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
-  done < "$addr_file"
-  rm -f "$addr_file"
 }
 
 apply_addresses() {
@@ -51,7 +42,8 @@ apply_addresses() {
     valid=$(format_lft "$valid")
 
     if ! ip -6 addr replace "$addr" dev "$device" preferred_lft "$preferred" valid_lft "$valid" 2>/dev/null; then
-      ip -6 addr replace "$addr" dev "$device" 2>/dev/null || true
+      log_error "Could not apply leased IPv6 address with its lifetimes"
+      continue
     fi
 
     echo "$addr" >> "$tmp_file"
@@ -78,22 +70,29 @@ apply_addresses() {
   fi
 }
 
-case "$state" in
+process_event() {
+  [ -n "${DHCP6_OWNER_SESSION:-}" ] && [ "$DHCP6_OWNER_SESSION" = "$(cat "$run_dir/.session-id" 2>/dev/null)" ] || return 0
+  case "$state" in
   started)
     clear_tracked_addrs
     ;;
   bound|updated|rebound)
+    same_session || return 0
     apply_addresses
+    maintain_fallback
     if [ -n "$ADDRESSES" ]; then
-      log_info "odhcp6c ($state) on $device: $ADDRESSES"
+      log_info "odhcp6c ($state) on $device: address lease updated"
     fi
     ;;
   unbound|stopped)
     clear_tracked_addrs
+    drop_fallback
     log_info "odhcp6c ($state) on $device: cleared tracked addresses"
     ;;
   informed|ra-updated)
+    maintain_fallback
     ;;
-esac
+  esac
+}
 
-exit 0
+campus_locked process_event
