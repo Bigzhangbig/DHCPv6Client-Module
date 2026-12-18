@@ -27,7 +27,7 @@ link_gateway() {
 # Kernel-advertised default only. Never infer a router from a DHCP server,
 # another interface, a global table, or our own (metric 4096) fallback.
 kernel_ra_gateway() {
-  ip -6 route show table wlan0 dev wlan0 proto ra 2>/dev/null | awk '
+  /system/bin/ip -6 route show table wlan0 dev wlan0 proto ra 2>/dev/null | awk '
     $1=="default" && $2=="via" {
       g=$3; m=""; for(i=4;i<=NF;i++) if($i=="metric") m=$(i+1);
       if(m!="4096") { print g; exit }
@@ -35,7 +35,7 @@ kernel_ra_gateway() {
 }
 
 owned_route() {
-  ip -6 route show table wlan0 dev wlan0 proto ra 2>/dev/null | awk -v g="$1" '
+  /system/bin/ip -6 route show table wlan0 dev wlan0 proto ra 2>/dev/null | awk -v g="$1" '
     $1=="default" && $2=="via" && $3==g {
       for (i=4;i<=NF;i++) if($i=="metric" && $(i+1)=="4096") yes=1
     } END {exit !yes}'
@@ -44,7 +44,7 @@ owned_route() {
 remove_owned_route() {
   local gw
   if [ -f "$run_dir/.owned-gw" ] && IFS= read -r gw < "$run_dir/.owned-gw" 2>/dev/null && link_gateway "$gw" && owned_route "$gw"; then
-    ip -6 route del default via "$gw" dev wlan0 table wlan0 metric 4096 proto ra 2>/dev/null || :
+    /system/bin/ip -6 route del default via "$gw" dev wlan0 table wlan0 metric 4096 proto ra 2>/dev/null || :
   fi
   rm -f "$run_dir/.owned-gw"
 }
@@ -60,7 +60,7 @@ clear_tracked_addrs() {
   local old_addr
   while IFS= read -r old_addr; do
     [ -n "$old_addr" ] || continue
-    ip -6 addr del "$old_addr" dev wlan0 2>/dev/null || true
+    /system/bin/ip -6 addr del "$old_addr" dev wlan0 2>/dev/null || true
   done < "$addr_file"
   rm -f "$addr_file"
 }
@@ -107,9 +107,9 @@ maintain_fallback() {
   link_gateway "$gw" || return 0
   # Only retain a known on-link router while its neighbour and at least one
   # address actually installed for this lease are still present.
-  ip -6 -o addr show dev wlan0 scope global | awk 'NR==FNR {a[$1]=1;next}
+  /system/bin/ip -6 -o addr show dev wlan0 scope global | awk 'NR==FNR {a[$1]=1;next}
     ($4 in a) && $0 !~ / (tentative|dadfailed)( |$)/ {ok=1} END{exit !ok}' "$run_dir/odhcp6c.wlan0.addrs" - || return 0
-  attrs=$(ip -6 neigh show to "$gw" dev wlan0 2>/dev/null)
+  attrs=$(/system/bin/ip -6 neigh show to "$gw" dev wlan0 2>/dev/null)
   case " $attrs " in *' REACHABLE '*|*' STALE '*|*' DELAY '*|*' PROBE '*) ;; *) return 0;; esac
   operation=add
   if owned_route "$gw"; then
@@ -118,7 +118,7 @@ maintain_fallback() {
   fi
   # add, never replace, an unrelated route. A lower-priority finite backup
   # preserves the kernel default and expires if the supervisor is not alive.
-  if ip -6 route "$operation" default via "$gw" dev wlan0 table wlan0 metric 4096 proto ra expires 180 2>/dev/null; then
+  if /system/bin/ip -6 route "$operation" default via "$gw" dev wlan0 table wlan0 metric 4096 proto ra expires 180 2>/dev/null; then
     printf '%s\n' "$gw" > "$run_dir/.owned-gw"
   fi
 }

@@ -81,8 +81,8 @@ is_wifi_connected() {
 get_wifi_link_state() {
   local mac ip4 ll6
   mac=$(cat "/sys/class/net/$wifi_interface/address" 2>/dev/null)
-  ip4=$(ip -4 -o addr show dev "$wifi_interface" 2>/dev/null | awk '{print $4}' | tr '\n' ',')
-  ll6=$(ip -6 -o addr show dev "$wifi_interface" scope link 2>/dev/null | awk '{print $4}' | tr '\n' ',')
+  ip4=$(/system/bin/ip -4 -o addr show dev "$wifi_interface" 2>/dev/null | awk '{print $4}' | tr '\n' ',')
+  ll6=$(/system/bin/ip -6 -o addr show dev "$wifi_interface" scope link 2>/dev/null | awk '{print $4}' | tr '\n' ',')
   echo "${mac}|${ip4}|${ll6}"
 }
 

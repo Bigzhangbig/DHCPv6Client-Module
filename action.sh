@@ -53,7 +53,7 @@ echo "Restarting odhcp6c on $wifi_interface..."
 if sh "$scripts_dir/start.sh"; then
   i=0
   while [ "$i" -lt 6 ]; do
-    [ -n "$(ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null)" ] && break
+    [ -n "$(/system/bin/ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null)" ] && break
     sleep 0.5
     i=$((i + 1))
   done
@@ -61,7 +61,7 @@ if sh "$scripts_dir/start.sh"; then
   [ -n "$pid" ] || { echo "Status: IDLE (no client)"; exit 0; }
   echo "Status: RUNNING (PID: $pid)"
   echo "Global IPv6 addresses on $wifi_interface:"
-  ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null || true
+  /system/bin/ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null || true
 else
   echo "Status: FAILED (check $log_file)"
   tail -n 15 "$log_file" 2>/dev/null || true

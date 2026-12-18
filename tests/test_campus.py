@@ -26,10 +26,12 @@ class CampusTest(unittest.TestCase):
         self.scripts = self.data / "scripts"
         self.run = self.data / "run"
         self.run.mkdir(parents=True)
+        self.android_ip = self.root / "android-system-ip"
         shutil.copytree(ROOT / "dhcpv6/scripts", self.scripts)
         for p in self.scripts.iterdir():
             p.write_text(p.read_text().replace("#!/system/bin/sh", "#!/bin/sh")
                          .replace("/data/adb/dhcpv6", str(self.data))
+                         .replace("/system/bin/ip", str(self.android_ip))
                          .replace("/sys/class/net", str(self.root / "sys")))
         (self.root / "sys/wlan0").mkdir(parents=True)
         (self.root / "sys/wlan0/carrier").write_text("1\n")
@@ -66,6 +68,10 @@ elif 'addr' in a:
     elif 'global' in a and rd('address'): print('3: wlan0 inet6',rd('address'),'scope global')
     elif 'link' in a: print('3: wlan0 inet6 fe80::20/64 scope link')
 """)
+        # An Android KernelSU shell may resolve plain ip to a BusyBox applet.
+        # Only the fixture's mapped /system/bin/ip implements table/proto/lifetime.
+        (self.mock / "ip").rename(self.android_ip)
+        self.executable("ip", '#!/bin/sh\ntouch "$LAB/wrong-ip"\nexit 91\n')
         self.bin = self.data / "bin"
         self.bin.mkdir()
         # Real inert executable at the expected path, with the module's argv.
@@ -102,6 +108,12 @@ elif 'addr' in a:
         env={"DHCP6_OWNER_SESSION":sid,"ADDRESSES":ADDR+",1800,3600",**extra}
         self.invoke("odhcp6c.script", iface, state, **env)
 
+    def test_path_cannot_shadow_android_ip(self):
+        sid = self.start()
+        self.event(sid)
+        self.assertFalse((self.root / "wrong-ip").exists())
+        self.assertEqual((self.root / "fallback").read_text(), GW)
+
     def test_lifecycle(self):
         sid=self.start()
         self.event(sid)
@@ -128,7 +140,7 @@ elif 'addr' in a:
 
     def test_manager_action(self):
         action=self.root/"action.sh"
-        action.write_text((ROOT/"action.sh").read_text().replace("/data/adb/dhcpv6",str(self.data)))
+        action.write_text((ROOT/"action.sh").read_text().replace("/data/adb/dhcpv6",str(self.data)).replace("/system/bin/ip", str(self.android_ip)))
         env={**self.env}
         invoke=lambda: subprocess.run(["sh",str(action)],text=True,capture_output=True,
                                       env=env,check=True,timeout=12).stdout

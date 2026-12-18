@@ -41,7 +41,7 @@ apply_addresses() {
     preferred=$(format_lft "$preferred")
     valid=$(format_lft "$valid")
 
-    if ! ip -6 addr replace "$addr" dev "$device" preferred_lft "$preferred" valid_lft "$valid" 2>/dev/null; then
+    if ! /system/bin/ip -6 addr replace "$addr" dev "$device" preferred_lft "$preferred" valid_lft "$valid" 2>/dev/null; then
       log_error "Could not apply leased IPv6 address with its lifetimes"
       continue
     fi
@@ -58,7 +58,7 @@ apply_addresses() {
         *) keep=0 ;;
       esac
       if [ "$keep" = "0" ]; then
-        ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
+        /system/bin/ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
       fi
     done < "$addr_file"
   fi
