@@ -36,20 +36,14 @@ start_dhcp6c() (
   rotate_log
 
   if ! is_wifi_connected; then
-    stop_dhcp6c_proc
-    clear_tracked_addrs "$wifi_interface"
-    clear_tracked_route "$wifi_interface"
-    rm -f "$run_dir/.wifi_state" "$run_dir/odhcp6c.$wifi_interface.withdrawn"
     log_info "WiFi not connected, skipping DHCPv6"
+    clear_wifi_session || log_error "Could not finish DHCPv6 cleanup on disconnected WiFi"
     return 0
   fi
   ssid=$(get_wifi_ssid_wait)
   if ! is_target_ssid "$ssid"; then
-    stop_dhcp6c_proc
-    clear_tracked_addrs "$wifi_interface"
-    clear_tracked_route "$wifi_interface"
-    rm -f "$run_dir/.wifi_state" "$run_dir/odhcp6c.$wifi_interface.withdrawn"
     log_info "Non-target or unknown WiFi, skipping DHCPv6"
+    clear_wifi_session || log_error "Could not finish DHCPv6 cleanup on non-target WiFi"
     return 0
   fi
   state=$(get_wifi_link_state "$ssid")
@@ -57,16 +51,18 @@ start_dhcp6c() (
   export DHCP6_SESSION_KEY
   if [ "${1-}" = --if-needed ] && get_running_dhcp6c_pid >/dev/null; then
     prev=$(cat "$run_dir/.wifi_state" 2>/dev/null)
-    if [ "${prev%|*}" = "$DHCP6_SESSION_KEY" ]; then
+    if same_wifi_session "${prev%|*}" "$DHCP6_SESSION_KEY"; then
+      # Preserve an existing lease when its initial link-local finishes DAD;
+      # remember the now-ready address for subsequent reconnect detection.
+      if [ "${prev%|*}" != "$DHCP6_SESSION_KEY" ]; then
+        printf '%s\n' "$state" > "$run_dir/.wifi_state.$$" && mv -f "$run_dir/.wifi_state.$$" "$run_dir/.wifi_state" || return 1
+      fi
       repair_default_route_if_needed "$wifi_interface"
       return $?
     fi
   fi
 
-  stop_dhcp6c_proc
-  clear_tracked_addrs "$wifi_interface"
-  clear_tracked_route "$wifi_interface" || return 1
-  rm -f "$run_dir/.wifi_state" "$run_dir/odhcp6c.$wifi_interface.withdrawn"
+  clear_wifi_session || return 1
 
   if [ ! -f "$odhcp6c_bin" ]; then
     log_error "odhcp6c binary not found at: $odhcp6c_bin"
@@ -119,11 +115,11 @@ start_dhcp6c() (
     DHCP6_IFACE="$wifi_interface" LD_PRELOAD="$dhcp6c_shim" \
       "$odhcp6c_bin" -e -l "$log_level" -N "$ia_na_mode" $pd_arg \
       ${duid_hex:+-c "$duid_hex"} -s "$odhcp6c_script" $extra_args \
-      "$wifi_interface" >> "$log_file" 2>&1 &
+      "$wifi_interface" >> "$log_file" 2>&1 9>&- &
   else
     "$odhcp6c_bin" -e -l "$log_level" -N "$ia_na_mode" $pd_arg \
       ${duid_hex:+-c "$duid_hex"} -s "$odhcp6c_script" $extra_args \
-      "$wifi_interface" >> "$log_file" 2>&1 &
+      "$wifi_interface" >> "$log_file" 2>&1 9>&- &
   fi
   bg_pid=$!
 
@@ -158,12 +154,12 @@ start_dhcp6c() (
 main() {
   ensure_root "$@" || exit 1
   mkdir -p "$run_dir"
-  acquire_lock || {
-    log_error "Could not acquire start lock"
-    exit 1
-  }
-  trap release_lock 0
-  trap 'exit 1' INT TERM HUP
+  acquire_lock || exit 1
+  # A queued watcher may have passed its first check just before uninstall.
+  if [ "${1-}" = --if-needed ]; then
+    module_dir=$(get_module_dir)
+    if [ -f "$dhcpv6_data/manual" ] || [ -f "$module_dir/disable" ] || [ -f "$module_dir/remove" ]; then return 0; fi
+  fi
   start_dhcp6c "$@"
 }
 

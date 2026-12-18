@@ -113,11 +113,19 @@ is_target_ssid() (
 get_wifi_session_key() (
   ssid=${1-$(get_wifi_ssid)}
   mac=$(cat "/sys/class/net/$wifi_interface/address" 2>/dev/null)
-  ll6=$("$ip_bin" -6 -o addr show dev "$wifi_interface" scope link 2>/dev/null | awk '{print $4}' | sort | tr '\n' ',')
+  ll6=$("$ip_bin" -6 -o addr show dev "$wifi_interface" scope link 2>/dev/null |
+    awk '!/(^|[[:space:]])(tentative|dadfailed)([[:space:]]|$)/ {print $4}' | sort | tr '\n' ',')
   # Hex-encode SSID bytes: delimiters (including |) cannot alias another session.
   tag=$(printf %s "$ssid" | od -An -v -tx1 | tr -d ' \n')
   printf '%s|%s|%s\n' "$mac" "$tag" "$ll6"
 )
+
+same_wifi_session() {
+  [ "$1" = "$2" ] && return 0
+  # The initial link-local address can finish DAD after odhcp6c has started.
+  # Only allow the one-way empty-to-ready transition on the same MAC/SSID.
+  [ -z "${1##*|}" ] && [ "${1%|*}" = "${2%|*}" ]
+}
 
 get_wifi_link_state() (
   key=$(get_wifi_session_key "${1-$(get_wifi_ssid)}")
@@ -175,6 +183,9 @@ kill_pid_gracefully() (
 )
 
 stop_dhcp6c_proc() (
+  # Start/stop and callbacks hold the same lock. Invalidate before signaling:
+  # termination may fork one last (now obsolete) callback.
+  rm -f "$run_dir/.client_generation" || return 1
 
   if [ -f "$pid_file" ]; then
     pid=$(cat "$pid_file" 2>/dev/null)
@@ -192,7 +203,7 @@ stop_dhcp6c_proc() (
     fi
   done
 
-  rm -f "$run_dir/.client_generation" "$run_dir/dhcp6c.pid" "$run_dir/dhcp6c.stdin"
+  rm -f "$run_dir/dhcp6c.pid" "$run_dir/dhcp6c.stdin"
 )
 
 has_rt_table() {
@@ -241,16 +252,35 @@ clear_tracked_route() (
   dev=$1
   [ "$dev" = "$wifi_interface" ] || return 1
   base="$run_dir/odhcp6c.$dev"
-  if [ -f "$base.route" ] && read -r gw met < "$base.route" && is_valid_ll_ipv6 "$gw"; then
-    case "$met" in ''|*[!0-9]*) return 1 ;; esac
-    if has_rt_table "$dev"; then
+  if [ -f "$base.route" ]; then
+    if read -r gw met < "$base.route" && is_valid_ll_ipv6 "$gw"; then
+      case "$met" in ''|*[!0-9]*) gw= ;; esac
+    else
+      gw=
+    fi
+    if [ -z "$gw" ]; then
+      log_error "Discarding invalid route ownership record on $dev"
+    elif has_rt_table "$dev"; then
       rows=$(route_rows "$dev") || return 1
       if printf '%s\n' "$rows" | owned_row "$gw" "$met"; then
-        "$ip_bin" -6 route del default via "$gw" dev "$dev" table "$dev" metric "$met" proto ra || return 1
+        if ! "$ip_bin" -6 route del default via "$gw" dev "$dev" table "$dev" metric "$met" proto ra; then
+          # The kernel may have removed/relearned the route after inspection.
+          rows=$(route_rows "$dev") || return 1
+          if printf '%s\n' "$rows" | owned_row "$gw" "$met"; then return 1; fi
+        fi
       fi
     fi
   fi
   rm -f "$base.route" "$base.gw"
+)
+
+clear_wifi_session() (
+  stop_dhcp6c_proc || return 1
+  clear_tracked_addrs "$wifi_interface"
+  rc=0
+  clear_tracked_route "$wifi_interface" || rc=1
+  rm -f "$run_dir/.wifi_state" "$run_dir/odhcp6c.$wifi_interface.withdrawn" || rc=1
+  return "$rc"
 )
 
 record_ra_changes() (
@@ -293,8 +323,9 @@ resolve_default_gw() (
   file="$run_dir/odhcp6c.$1.gw"
   if [ -r "$file" ] && IFS= read -r gw < "$file" && eligible_gw "$dev" "$gw"; then printf '%s\n' "$gw"; return; fi
   if [ "$fallback_server_as_gw" = 1 ]; then
-    set -- ${SERVER-}
-    eligible_gw "$dev" "${1-}" && { printf '%s\n' "$1"; return; }
+    for gw in ${SERVER-}; do
+      eligible_gw "$dev" "$gw" && { printf '%s\n' "$gw"; return; }
+    done
   fi
   return 1
 )
@@ -322,10 +353,8 @@ apply_default_route() (
 
 repair_default_route_if_needed() (
   [ "$manage_default_route" = 1 ] || return 0
-  file="$run_dir/odhcp6c.$1.gw"
-  [ -r "$file" ] && IFS= read -r gw < "$file" && is_valid_ll_ipv6 "$gw" || return 0
-  # Prefer a newly advertised next hop if the gateway changed.
-  resolved=$(resolve_default_gw "$1") || return 1
+  # The first kernel RA may arrive after the lease, before a cache exists.
+  resolved=$(resolve_default_gw "$1") || return 0
   apply_default_route "$1" "$resolved"
 )
 
@@ -335,29 +364,16 @@ tracked_state_exists() {
     [ -f "$run_dir/odhcp6c.$wifi_interface.gw" ]
 }
 
-LOCK_DIR="$run_dir/.start.lock"
-
+# Android toybox and BusyBox both support flock on an open descriptor.
+# Never unlink this inode while working: the kernel owns the lock, not the
+# filename or a PID record. It cannot survive a reboot or the last fd closing.
 acquire_lock() {
-  i=0
-  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
-    if [ -f "$LOCK_DIR/pid" ]; then
-      holder=$(cat "$LOCK_DIR/pid" 2>/dev/null)
-      if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-        rm -rf "$LOCK_DIR"
-        continue
-      fi
-    fi
-    i=$((i + 1))
-    if [ "$i" -ge 120 ]; then
-      # SSID resolution can take 5s: never steal a live lock.
-      return 1
-    fi
+  command -v flock >/dev/null 2>&1 || { log_error "flock is required for DHCPv6 state changes"; return 1; }
+  exec 9>>"$run_dir/.state.flock"
+  remaining=120
+  until flock -n 9; do
+    remaining=$((remaining - 1))
+    [ "$remaining" -gt 0 ] || { log_error "Timed out waiting for DHCPv6 state lock"; return 1; }
     sleep 0.1
   done
-  echo "$$" > "$LOCK_DIR/pid"
-  return 0
-}
-
-release_lock() {
-  rm -rf "$LOCK_DIR"
 }

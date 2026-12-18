@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-export PATH="/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
+export PATH="/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:/data/adb/ap/bin:$PATH"
 
 # DHCPv6 Service Script
 # Installed to /data/adb/service.d/ so module enable/disable works across reboots.
@@ -35,6 +35,14 @@ stop_existing_watchers() (
   sleep 3
 
   mkdir -p "$run_dir"
+  # Retire the old mkdir lock only when safely disposable. A remaining legacy
+  # PID file is never consulted by the kernel lock used by the new scripts.
+  legacy_pid=$(cat "$run_dir/.start.lock/pid" 2>/dev/null)
+  case "$legacy_pid" in
+    ''|*[!0-9]*|0|1) ;;
+    *) kill -0 "$legacy_pid" 2>/dev/null || rm -f "$run_dir/.start.lock/pid" ;;
+  esac
+  rmdir "$run_dir/.start.lock" 2>/dev/null || :
   stop_existing_watchers
 
   if [ -d "$module_dir" ]; then

@@ -66,7 +66,7 @@ if sh "$scripts_dir/start.sh"; then
   echo "Global IPv6 addresses on $wifi_interface:"
   "$ip_bin" -6 addr show dev "$wifi_interface" scope global 2>/dev/null || true
   echo "IPv6 default route in WiFi table $wifi_interface:"
-  has_rt_table "$wifi_interface" && "$ip_bin" -6 route show dev "$wifi_interface" table "$wifi_interface" default
+  { has_rt_table "$wifi_interface" && "$ip_bin" -6 route show dev "$wifi_interface" table "$wifi_interface" default; } || true
 else
   echo "Status: FAILED (check $log_file)"
   tail -n 15 "$log_file" 2>/dev/null || true

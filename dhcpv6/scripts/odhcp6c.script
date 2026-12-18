@@ -13,8 +13,19 @@ scripts_dir=$(dirname "$(realpath "$0")")
 . "$scripts_dir/common.sh"
 
 [ "$device" = "$wifi_interface" ] || exit 0
-mkdir -p "$run_dir"
-if [ -n "${DHCP6_RUN_GENERATION:-}" ] && [ "$(cat "$run_dir/.client_generation" 2>/dev/null)" != "$DHCP6_RUN_GENERATION" ]; then exit 0; fi
+case "$state" in
+  started|bound|updated|rebound|ra-updated|unbound|stopped) ;;
+  *) exit 0 ;;
+esac
+# An already-invalidated callback can exit without waiting for start/stop.
+# Recheck while holding the lock: it may have changed while we queued.
+current_generation() {
+  [ -n "${DHCP6_RUN_GENERATION:-}" ] &&
+    [ "$(cat "$run_dir/.client_generation" 2>/dev/null)" = "$DHCP6_RUN_GENERATION" ]
+}
+current_generation || exit 0
+acquire_lock || exit 1
+current_generation || exit 0
 addr_file="$run_dir/odhcp6c.${device}.addrs"
 
 format_lft() {
@@ -82,23 +93,35 @@ case "$state" in
     ssid=$(get_wifi_ssid)
     is_target_ssid "$ssid" || exit 0
     # Ignore late lease/RA callbacks belonging to a previous association.
-    if [ -n "${DHCP6_SESSION_KEY:-}" ] && [ "$DHCP6_SESSION_KEY" != "$(get_wifi_session_key "$ssid")" ]; then exit 0; fi
+    link_state=$(cat "$run_dir/.wifi_state" 2>/dev/null)
+    expected=${link_state%|*}
+    expected=${expected:-${DHCP6_SESSION_KEY:-}}
+    actual=$(get_wifi_session_key "$ssid")
+    if ! same_wifi_session "$expected" "$actual"; then
+      log_info "Ignoring odhcp6c ($state) for a different WiFi session on $device"
+      exit 0
+    fi
+    if [ -n "$link_state" ] && [ "$expected" != "$actual" ]; then
+      printf '%s|%s\n' "$actual" "${link_state##*|}" > "$run_dir/.wifi_state.$$" &&
+        mv -f "$run_dir/.wifi_state.$$" "$run_dir/.wifi_state" ||
+        log_error "Could not record the WiFi link-local address on $device"
+    fi
+    if [ "$state" != ra-updated ]; then
+      apply_addresses || log_error "Could not apply DHCPv6 addresses on $device"
+      if [ -n "$ADDRESSES" ]; then log_info "odhcp6c ($state) on $device: $ADDRESSES"; fi
+    fi
     if [ "$manage_default_route" = 1 ]; then
-      record_ra_changes "$device" || exit 1
       cache="$run_dir/odhcp6c.$device.gw"
-      if [ -r "$cache" ] && IFS= read -r old_gw < "$cache" && ! eligible_gw "$device" "$old_gw"; then
-        clear_tracked_route "$device" || exit 1
-      fi
-      if gw=$(resolve_default_gw "$device"); then
+      if ! record_ra_changes "$device"; then
+        log_error "Could not record WiFi router announcements on $device"
+      elif [ -r "$cache" ] && IFS= read -r old_gw < "$cache" && ! eligible_gw "$device" "$old_gw" &&
+        ! clear_tracked_route "$device"; then
+        log_error "Could not remove withdrawn default route on $device"
+      elif gw=$(resolve_default_gw "$device"); then
         apply_default_route "$device" "$gw" || log_error "Could not maintain default route on $device"
       elif [ "$state" != ra-updated ]; then
         log_info "No WiFi IPv6 gateway yet; waiting for router advertisement"
       fi
-    fi
-    [ "$state" != ra-updated ] || exit 0
-    apply_addresses
-    if [ -n "$ADDRESSES" ]; then
-      log_info "odhcp6c ($state) on $device: $ADDRESSES"
     fi
     ;;
   unbound|stopped)
@@ -106,8 +129,6 @@ case "$state" in
     clear_tracked_addrs "$device"
     clear_tracked_route "$device"
     log_info "odhcp6c ($state) on $device: cleared tracked addresses"
-    ;;
-  informed)
     ;;
 esac
 
