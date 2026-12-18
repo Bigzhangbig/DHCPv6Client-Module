@@ -47,14 +47,14 @@ start_dhcp6c() (
     return 0
   fi
   state=$(get_wifi_link_state "$ssid")
-  DHCP6_SESSION_KEY=${state%|*}
+  DHCP6_SESSION_KEY=${state%\|*}
   export DHCP6_SESSION_KEY
   if [ "${1-}" = --if-needed ] && get_running_dhcp6c_pid >/dev/null; then
     prev=$(cat "$run_dir/.wifi_state" 2>/dev/null)
-    if same_wifi_session "${prev%|*}" "$DHCP6_SESSION_KEY"; then
+    if same_wifi_session "${prev%\|*}" "$DHCP6_SESSION_KEY"; then
       # Preserve an existing lease when its initial link-local finishes DAD;
       # remember the now-ready address for subsequent reconnect detection.
-      if [ "${prev%|*}" != "$DHCP6_SESSION_KEY" ]; then
+      if [ "${prev%\|*}" != "$DHCP6_SESSION_KEY" ]; then
         printf '%s\n' "$state" > "$run_dir/.wifi_state.$$" && mv -f "$run_dir/.wifi_state.$$" "$run_dir/.wifi_state" || return 1
       fi
       repair_default_route_if_needed "$wifi_interface"

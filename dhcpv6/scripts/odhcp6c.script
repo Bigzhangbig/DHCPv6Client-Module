@@ -94,7 +94,7 @@ case "$state" in
     is_target_ssid "$ssid" || exit 0
     # Ignore late lease/RA callbacks belonging to a previous association.
     link_state=$(cat "$run_dir/.wifi_state" 2>/dev/null)
-    expected=${link_state%|*}
+    expected=${link_state%\|*}
     expected=${expected:-${DHCP6_SESSION_KEY:-}}
     actual=$(get_wifi_session_key "$ssid")
     if ! same_wifi_session "$expected" "$actual"; then
@@ -102,7 +102,7 @@ case "$state" in
       exit 0
     fi
     if [ -n "$link_state" ] && [ "$expected" != "$actual" ]; then
-      printf '%s|%s\n' "$actual" "${link_state##*|}" > "$run_dir/.wifi_state.$$" &&
+      printf '%s|%s\n' "$actual" "${link_state##*\|}" > "$run_dir/.wifi_state.$$" &&
         mv -f "$run_dir/.wifi_state.$$" "$run_dir/.wifi_state" ||
         log_error "Could not record the WiFi link-local address on $device"
     fi

@@ -104,9 +104,10 @@ is_target_ssid() (
   [ -n "$target_ssids" ] || return 0
   [ -n "$1" ] || return 1
   rest=$target_ssids
+  # mksh treats an unescaped pipe as an alternative in parameter patterns.
   while :; do
-    [ "${rest%%|*}" != "$1" ] || return 0
-    case "$rest" in *'|'*) rest=${rest#*|} ;; *) return 1 ;; esac
+    [ "${rest%%\|*}" != "$1" ] || return 0
+    case "$rest" in *'|'*) rest=${rest#*\|} ;; *) return 1 ;; esac
   done
 )
 
@@ -124,7 +125,7 @@ same_wifi_session() {
   [ "$1" = "$2" ] && return 0
   # The initial link-local address can finish DAD after odhcp6c has started.
   # Only allow the one-way empty-to-ready transition on the same MAC/SSID.
-  [ -z "${1##*|}" ] && [ "${1%|*}" = "${2%|*}" ]
+  [ -z "${1##*\|}" ] && [ "${1%\|*}" = "${2%\|*}" ]
 }
 
 get_wifi_link_state() (
@@ -369,9 +370,10 @@ tracked_state_exists() {
 # filename or a PID record. It cannot survive a reboot or the last fd closing.
 acquire_lock() {
   command -v flock >/dev/null 2>&1 || { log_error "flock is required for DHCPv6 state changes"; return 1; }
-  exec 9>>"$run_dir/.state.flock"
+  exec 9>>"$run_dir/.state.flock" || return 1
   remaining=120
-  until flock -n 9; do
+  # mksh marks exec-opened descriptors above 2 close-on-exec by default.
+  until flock -n 9 9>&9; do
     remaining=$((remaining - 1))
     [ "$remaining" -gt 0 ] || { log_error "Timed out waiting for DHCPv6 state lock"; return 1; }
     sleep 0.1
