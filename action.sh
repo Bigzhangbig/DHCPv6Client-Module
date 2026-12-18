@@ -11,10 +11,10 @@ if [ ! -f "$scripts_dir/common.sh" ]; then
   exit 1
 fi
 
+# shellcheck source=dhcpv6/scripts/common.sh
 . "$scripts_dir/common.sh"
 
-has_dhcpv6_watcher() {
-  local pid cmdline
+has_dhcpv6_watcher() (
   for pid in $(pidof inotifyd 2>/dev/null); do
     [ -r "/proc/$pid/cmdline" ] || continue
     cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
@@ -23,7 +23,7 @@ has_dhcpv6_watcher() {
     esac
   done
   return 1
-}
+)
 
 echo "=== DHCPv6 Client Action ==="
 
@@ -39,7 +39,16 @@ if ! has_dhcpv6_watcher; then
 fi
 
 if ! is_wifi_connected; then
+  sh "$scripts_dir/stop.sh" --if-ineligible || exit 1
   echo "WiFi ($wifi_interface) is not connected."
+  exit 0
+fi
+
+ssid=$(get_wifi_ssid_wait)
+printf 'SSID: %s\n' "${ssid:-unknown}"
+if ! is_target_ssid "$ssid"; then
+  sh "$scripts_dir/stop.sh" --if-ineligible || exit 1
+  echo "Skipped: non-target or unknown SSID."
   exit 0
 fi
 
@@ -47,14 +56,17 @@ echo "Restarting odhcp6c on $wifi_interface..."
 if sh "$scripts_dir/start.sh"; then
   i=0
   while [ "$i" -lt 6 ]; do
-    [ -n "$(ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null)" ] && break
+    [ -n "$( "$ip_bin" -6 -o addr show dev "$wifi_interface" scope global 2>/dev/null)" ] && break
     sleep 0.5
     i=$((i + 1))
   done
   pid=$(get_running_dhcp6c_pid)
+  [ -n "$pid" ] || { echo "Not running (check current WiFi/SSID and log)"; exit 0; }
   echo "Status: RUNNING (PID: ${pid:-unknown})"
   echo "Global IPv6 addresses on $wifi_interface:"
-  ip -6 addr show dev "$wifi_interface" scope global 2>/dev/null || true
+  "$ip_bin" -6 addr show dev "$wifi_interface" scope global 2>/dev/null || true
+  echo "IPv6 default route in WiFi table $wifi_interface:"
+  has_rt_table "$wifi_interface" && "$ip_bin" -6 route show dev "$wifi_interface" table "$wifi_interface" default
 else
   echo "Status: FAILED (check $log_file)"
   tail -n 15 "$log_file" 2>/dev/null || true

@@ -1,6 +1,6 @@
 id=dhcpv6
 name=DHCPv6 Client
-version=v0.1.0
-versionCode=20261126
+version=v0.1.2-campus.1
+versionCode=2026121819
 author=rainac1
-description=Obtain stateful IPv6 addresses via DHCPv6 on WiFi (supports Magisk / KernelSU / APatch, Android 16/17 NetworkStack compatible)
+description=Campus fork: DHCPv6 IA_NA on allowlisted WiFi SSIDs, with per-WiFi-table proto ra default-route keepalive

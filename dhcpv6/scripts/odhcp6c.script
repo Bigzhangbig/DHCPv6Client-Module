@@ -1,8 +1,7 @@
 #!/system/bin/sh
 
 # odhcp6c state script for Android
-# Only manages stateful IA_NA addresses acquired by odhcp6c so Android's
-# NetworkStack/netd keeps full control over SLAAC, routes, and DNS.
+# Manage stateful IA_NA and an optional WiFi-table default. Leave SLAAC/DNS alone.
 
 device="$1"
 state="$2"
@@ -10,38 +9,31 @@ state="$2"
 [ -n "$device" ] && [ -n "$state" ] || exit 0
 
 scripts_dir=$(dirname "$(realpath "$0")")
+# shellcheck source=dhcpv6/scripts/common.sh
 . "$scripts_dir/common.sh"
 
+[ "$device" = "$wifi_interface" ] || exit 0
 mkdir -p "$run_dir"
+if [ -n "${DHCP6_RUN_GENERATION:-}" ] && [ "$(cat "$run_dir/.client_generation" 2>/dev/null)" != "$DHCP6_RUN_GENERATION" ]; then exit 0; fi
 addr_file="$run_dir/odhcp6c.${device}.addrs"
 
 format_lft() {
-  local val="$1"
-  case "$val" in
+  case "$1" in
     ""|4294967295) echo "forever" ;;
-    *) echo "$val" ;;
+    *) printf '%s\n' "$1" ;;
   esac
 }
 
-clear_tracked_addrs() {
-  [ -f "$addr_file" ] || return 0
-  local old_addr
-  while IFS= read -r old_addr; do
-    [ -n "$old_addr" ] || continue
-    ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
-  done < "$addr_file"
-  rm -f "$addr_file"
-}
-
-apply_addresses() {
-  local tmp_file="${addr_file}.tmp.$$"
-  local new_list="" entry addr rest preferred valid old_addr keep
+apply_addresses() (
+  set -f
+  tmp_file="${addr_file}.tmp.$$"
+  new_list=""
 
   : > "$tmp_file"
 
   for entry in $ADDRESSES; do
     addr="${entry%%,*}"
-    [ -n "$addr" ] || continue
+    case "$addr" in ""|*[!0123456789abcdefABCDEF:/]*) continue ;; esac
     rest="${entry#*,}"
     preferred="${rest%%,*}"
     rest="${rest#*,}"
@@ -50,8 +42,9 @@ apply_addresses() {
     preferred=$(format_lft "$preferred")
     valid=$(format_lft "$valid")
 
-    if ! ip -6 addr replace "$addr" dev "$device" preferred_lft "$preferred" valid_lft "$valid" 2>/dev/null; then
-      ip -6 addr replace "$addr" dev "$device" 2>/dev/null || true
+    if ! "$ip_bin" -6 addr replace "$addr" dev "$device" preferred_lft "$preferred" valid_lft "$valid" 2>/dev/null; then
+      log_error "Unable to apply DHCPv6 address lifetimes on $device"
+      continue
     fi
 
     echo "$addr" >> "$tmp_file"
@@ -66,7 +59,7 @@ apply_addresses() {
         *) keep=0 ;;
       esac
       if [ "$keep" = "0" ]; then
-        ip -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
+        "$ip_bin" -6 addr del "$old_addr" dev "$device" 2>/dev/null || true
       fi
     done < "$addr_file"
   fi
@@ -76,23 +69,45 @@ apply_addresses() {
   else
     rm -f "$tmp_file" "$addr_file"
   fi
-}
+)
 
 case "$state" in
   started)
-    clear_tracked_addrs
+    rm -f "$run_dir/odhcp6c.$device.withdrawn"
+    clear_tracked_addrs "$device"
+    clear_tracked_route "$device"
     ;;
-  bound|updated|rebound)
+  bound|updated|rebound|ra-updated)
+    is_wifi_connected || exit 0
+    ssid=$(get_wifi_ssid)
+    is_target_ssid "$ssid" || exit 0
+    # Ignore late lease/RA callbacks belonging to a previous association.
+    if [ -n "${DHCP6_SESSION_KEY:-}" ] && [ "$DHCP6_SESSION_KEY" != "$(get_wifi_session_key "$ssid")" ]; then exit 0; fi
+    if [ "$manage_default_route" = 1 ]; then
+      record_ra_changes "$device" || exit 1
+      cache="$run_dir/odhcp6c.$device.gw"
+      if [ -r "$cache" ] && IFS= read -r old_gw < "$cache" && ! eligible_gw "$device" "$old_gw"; then
+        clear_tracked_route "$device" || exit 1
+      fi
+      if gw=$(resolve_default_gw "$device"); then
+        apply_default_route "$device" "$gw" || log_error "Could not maintain default route on $device"
+      elif [ "$state" != ra-updated ]; then
+        log_info "No WiFi IPv6 gateway yet; waiting for router advertisement"
+      fi
+    fi
+    [ "$state" != ra-updated ] || exit 0
     apply_addresses
     if [ -n "$ADDRESSES" ]; then
       log_info "odhcp6c ($state) on $device: $ADDRESSES"
     fi
     ;;
   unbound|stopped)
-    clear_tracked_addrs
+    rm -f "$run_dir/odhcp6c.$device.withdrawn"
+    clear_tracked_addrs "$device"
+    clear_tracked_route "$device"
     log_info "odhcp6c ($state) on $device: cleared tracked addresses"
     ;;
-  informed|ra-updated)
+  informed)
     ;;
 esac
 

@@ -1,5 +1,7 @@
 #!/system/bin/sh
 
+export PATH="/system/bin:/system/xbin:/data/adb/ksu/bin:/data/adb/magisk:$PATH"
+
 # DHCPv6 Service Script
 # Installed to /data/adb/service.d/ so module enable/disable works across reboots.
 
@@ -12,8 +14,7 @@ run_dir="$dhcpv6_data/run"
 module_dir="/data/adb/modules/dhcpv6"
 [ -n "$(magisk -v 2>/dev/null | grep lite)" ] && module_dir="/data/adb/lite_modules/dhcpv6"
 
-stop_existing_watchers() {
-  local pid cmdline
+stop_existing_watchers() (
   for pid in $(pidof inotifyd 2>/dev/null); do
     [ -r "/proc/$pid/cmdline" ] || continue
     cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
@@ -23,7 +24,7 @@ stop_existing_watchers() {
         ;;
     esac
   done
-}
+)
 
 (
   until [ "$(getprop sys.boot_completed)" = "1" ]; do

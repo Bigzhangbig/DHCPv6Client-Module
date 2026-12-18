@@ -9,7 +9,7 @@ Android 原生系统支持 SLAAC（无状态自动配置）及较新版本引入
 
 ## 核心功能
 
-- **源码构建的高质量上游**：基于 `openwrt/odhcp6c` 交叉编译，支持有状态 `IA_NA` 地址获取、T1/T2 续约与生命周期管理（同时支持通过配置开启 `IA_PD` 请求），不修改 `/proc/sys` 或覆盖系统路由/DNS。
+- **源码构建的高质量上游**：基于 `openwrt/odhcp6c` 交叉编译，支持有状态 `IA_NA` 地址获取、T1/T2 续约与生命周期管理（同时支持通过配置开启 `IA_PD` 请求），不修改内核参数或 DNS；校园定制版可维护独立 Wi‑Fi 表的 IPv6 默认路由。
 - **Android 16/17 兼容**：当系统 `NetworkStack`（`Dhcp6AddrRegTracker` / `Dhcp6PacketDispatcher`）占用 UDP `546` 端口导致原生 `bind()` 返回 `EADDRINUSE` 时，`libdhcp6c_shim.so` 自动透明回退至 `AF_PACKET` + `SOCK_RAW` 收发，无需关闭系统组件。
 - **全自动事件驱动**：
   - **自动随连**：通过 `inotifyd` 监听 `/data/misc/net/rt_tables` 变化，WiFi 连接后自动启动 `odhcp6c`，并在仅 IPv4/VPN 变化时不误杀重启已有会话。
@@ -61,15 +61,32 @@ Android 原生系统支持 SLAAC（无状态自动配置）及较新版本引入
 安装后运行数据目录位于 `/data/adb/dhcpv6/`（模块升级时会自动保留原有 `dhcpv6.config` 和 `dhcp6c-duid`）：
 
 - **脚本与客户端配置**：`/data/adb/dhcpv6/scripts/dhcpv6.config`（可配置 `wifi_interface`、`ia_na_mode`、`ia_pd_len`、`extra_args`、`debug_mode=1` 等）
-- **状态回调脚本**：`/data/adb/dhcpv6/scripts/odhcp6c.script`（仅增删 `odhcp6c` 获取的 IA_NA 地址，不触碰系统默认路由与 SLAAC）
+- **状态回调脚本**：`/data/adb/dhcpv6/scripts/odhcp6c.script`（增删本客户端跟踪的 IA_NA 地址；可在 Wi‑Fi 的专属路由表中维护默认路由，不管理 SLAAC 地址）
 - **运行日志**：`/data/adb/dhcpv6/run/dhcpv6.log`
 - **手动控制模式**：创建 `/data/adb/dhcpv6/manual` 文件可禁止自动启动，改由手动脚本控制。
+
+### 校园定制版
+
+| 配置项 | 新安装默认值 | 说明 |
+|---|---|---|
+| `target_ssids` | `BIT-Mobile` | 多个 SSID 用 `\|` 隔开，区分大小写，保留空格，不支持把分隔符本身作为名单成员。未取得 SSID 时不在非空名单下启动；显式设为空串表示所有 Wi‑Fi。 |
+| `ssid_wait_sec` | `5` | Wi‑Fi 链路已连接时每 0.5 秒重试读取 SSID。 |
+| `ip_bin` | `/system/bin/ip` | 选用 Android 原生 iproute2。路径不可执行才按 PATH 寻找 ip；精简 BusyBox 可能不支持路由表与协议参数。 |
+| `manage_default_route` | `1` | 为目标 Wi‑Fi 独立表维护无过期时间的 `proto ra` 默认路由。设 0 让系统管理路由；先停旧实例再改配置。 |
+| `route_metric` | `1024` | 维护路由的 metric。接口只接受 `wlanN`，且必须有独立、非保留的路由表。 |
+| `fallback_server_as_gw` | `1` | 网关选择顺序：有效 RA 默认项 → 内核 RA 默认路由 → 同次 Wi‑Fi 会话缓存 → DHCPv6 的首个链路本地 SERVER 地址。服务器不一定是路由器；不确定同机部署时设 0，尤其不要在陌生网络启用此回退。 |
+| `extra_args` | `-f -m 0` | 关闭 RA 更新去抖，从而能及时修复被重挂倒计时的默认路由。升级不会覆盖旧配置；旧值若是 `-f`，请按需手工改为 `-f -m 0`。 |
+
+只对当前会话（Wi‑Fi 接口 MAC、SSID、链路本地地址）保活；IPv4 或 VPN 状态变化不主动释放租约。收到生命周期为 0 的显式网关撤回时，本会话内不再复用该网关，直至收到新的有效通告。断线、切换网络、停止或卸载时，按记录清理客户端维护的地址与路由，不清空路由表。保活不会创造租约，手动配置 DHCPv6 SERVER 回退也不能证明该机器会转发流量。检查连通性不能只看“有地址”。
 
 查看获取到的 IPv6 地址：
 
 ```bash
-ip -6 addr show dev wlan0
+/system/bin/ip -6 addr show dev wlan0
+/system/bin/ip -6 route show dev wlan0 table wlan0 default
 ```
+
+清理会复核网关、表、metric、协议及是否带有效期。若内核已重新学到同网关且带 expires 的原生路由，则保留；Linux 不提供按创建者原子比较并删除的接口，另一进程在检查和删除之间同时写入完全相同的路由仍有竞态。
 
 ## 故障排查
 

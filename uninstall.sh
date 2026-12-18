@@ -7,9 +7,12 @@ dhcpv6_data="/data/adb/dhcpv6"
 service_dir="/data/adb/service.d"
 ksu_service_dir="/data/adb/ksu/service.d"
 
+# Prevent the module's watchers from spawning a new client during cleanup.
+if [ -d "$dhcpv6_data" ]; then : > "$dhcpv6_data/manual" || exit 1; fi
+
 # Stop dhcp6c cleanly if stop.sh is present
 if [ -x "$dhcpv6_data/scripts/stop.sh" ]; then
-  sh "$dhcpv6_data/scripts/stop.sh" >/dev/null 2>&1
+  sh "$dhcpv6_data/scripts/stop.sh" || { echo "Cleanup failed; keeping the tracking data" >&2; exit 1; }
 elif [ -f "$dhcpv6_data/run/odhcp6c.pid" ]; then
   pid=$(cat "$dhcpv6_data/run/odhcp6c.pid" 2>/dev/null)
   [ -n "$pid" ] && kill "$pid" 2>/dev/null
