@@ -69,7 +69,7 @@ Android 原生系统支持 SLAAC（无状态自动配置）及较新版本引入
 
 | 配置项 | 新安装默认值 | 说明 |
 |---|---|---|
-| `target_ssids` | `BIT-Mobile` | 多个 SSID 用 `\|` 隔开，区分大小写，保留空格，不支持把分隔符本身作为名单成员。未取得 SSID 时不在非空名单下启动；显式设为空串表示所有 Wi‑Fi。 |
+| `target_ssids` | `BIT-Mobile\|BIT-Web` | 多个 SSID 用 `\|` 隔开，区分大小写，保留空格，不支持把分隔符本身作为名单成员。未取得 SSID 时不在非空名单下启动；显式设为空串表示所有 Wi‑Fi。 |
 | `ssid_wait_sec` | `5` | Wi‑Fi 链路已连接时每 0.5 秒重试读取 SSID。 |
 | `ip_bin` | `/system/bin/ip` | 选用 Android 原生 iproute2。路径不可执行才按 PATH 寻找 ip；精简 BusyBox 可能不支持路由表与协议参数。 |
 | `manage_default_route` | `1` | 为目标 Wi‑Fi 独立表维护无过期时间的 `proto ra` 默认路由。设 0 让系统管理路由；先停旧实例再改配置。 |
